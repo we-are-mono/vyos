@@ -7,7 +7,7 @@ board drivers, as in Mono's OpenWrt.
 
 ## What goes into the image
 
-- **Kernel**: ASK's 6.18 kernel (Linux 6.18.63, the NXP DPAA/FMan SDK and the
+- **Kernel**: ASK's 6.18 kernel (Linux 6.18.64, the NXP DPAA/FMan SDK and the
   ASK patch series) plus the board device tree, the board fixes in
   `kernel/patches/` and VyOS's own kernel patches. The configuration is VyOS's,
   plus `kernel/mono-ls1046a.config` for the board and ASK.
