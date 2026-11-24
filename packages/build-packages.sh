@@ -65,7 +65,7 @@ git_src() {
 rekmod() {
     local pkg=$1; shift
     local deb name dir oldk ver
-    deb=$UPSTREAM/$(basename "$(index_field "$pkg" Filename)")
+    deb=${UPSTREAM_DEB[$pkg]:?upstream_deb $pkg first}
     name=$(dpkg-deb -f "$deb" Package)
     dir=$WORK/deb-$name
     rm -rf "$dir"; dpkg-deb -R "$deb" "$dir"
@@ -123,11 +123,27 @@ else:
 # index, and refuse one not built from the source this build uses (the source
 # id must appear in its version or file name). VyOS moving a package past the
 # pinned vyos-build is then a clear error, fixed by moving VYOS_BUILD_REF.
+# A package missing from the index (VyOS's repository is republished in
+# place, and has dropped packages for a while doing so) falls back to a copy
+# fetched earlier, provided it is built from the same source. The chosen .deb
+# is recorded in UPSTREAM_DEB[<package>] for rekmod.
+declare -A UPSTREAM_DEB
 upstream_deb() {
-    local pkg=$1 id=$2 ver file
+    local pkg=$1 id=$2 ver file cached
     ver=$(index_field "$pkg" Version)
     file=$(index_field "$pkg" Filename)
-    [ -n "$file" ] || { echo "E: $pkg is not in VyOS's arm64 package index"; exit 1; }
+    if [ -z "$file" ]; then
+        for cached in "$UPSTREAM/${pkg}"_*_arm64.deb; do
+            [ -f "$cached" ] && [ "$(dpkg-deb -f "$cached" Package)" = "$pkg" ] || continue
+            case "$(dpkg-deb -f "$cached" Version) $(basename "$cached")" in
+                *"$id"*) UPSTREAM_DEB[$pkg]=$cached
+                         echo "W: $pkg is not in VyOS's arm64 package index; using the copy fetched earlier, $(basename "$cached")"
+                         return 0 ;;
+            esac
+        done
+        echo "E: $pkg is not in VyOS's arm64 package index, and no copy built from $id was fetched before"
+        exit 1
+    fi
     case "$ver $(basename "$file")" in
         *"$id"*) ;;
         *) echo "E: VyOS's repository has $pkg $ver; vyos-build ${VYOS_BUILD_REF:0:12} builds it from $id."
@@ -137,6 +153,7 @@ upstream_deb() {
     [ -f "$UPSTREAM/$(basename "$file")" ] || {
         curl -sSfL -o "$UPSTREAM/$(basename "$file").part" "$VYOS_REPO/$file" \
             && mv "$UPSTREAM/$(basename "$file").part" "$UPSTREAM/$(basename "$file")"; }
+    UPSTREAM_DEB[$pkg]=$UPSTREAM/$(basename "$file")
     echo "I: $pkg $ver from VyOS, source $id"
 }
 

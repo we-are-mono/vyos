@@ -15,11 +15,12 @@ VYOS_BUILD_IMAGE=vyos/vyos-build@sha256:197f5910a0720b13cde212c36226944728e0aefb
 VYOS_BUILD_IMAGE_ARM64=ghcr.io/we-are-mono/vyos-build@sha256:d33038ae642f163410378f355bf3a595333a01dc05150d368771fae82ecef961
 
 # ASK release and the kernel line taken from it. ASK carries every line on one
-# trunk (patches/kernel/<line>, pins/<line>, meta-ask linux-ask_<line>.bb); a
-# release is refused unless its RELEASED_LINES lists ASK_LINE.
+# trunk (patches/kernel/<line>, meta-ask linux-ask_<line>.bb, and from 1.6.0
+# its own copy of the NXP SDK drivers, sdk/linux); a release is refused unless
+# its RELEASED_LINES lists ASK_LINE.
 # ASK_REPO may be a URL or a local checkout.
 ASK_REPO=https://github.com/we-are-mono/ASK.git
-ASK_REF=mono-1.5.0
+ASK_REF=mono-1.6.0
 ASK_LINE=6.18
 
 # The kernel is the line's own: LINUX_VERSION in ASK's linux-ask_<line>.bb,
