@@ -38,7 +38,13 @@ recipe_ver=$(sed -n 's/^LINUX_VERSION = "\(.*\)"/\1/p' "$ASKDIR/meta-ask/recipes
 
 # The tree is rebuilt only when an input changed: a fresh base commit would
 # otherwise force a full kernel rebuild every time.
-stamp=$( { echo "$ask_commit $ASK_LINE"; cat "$HERE"/patches/*.patch "$HERE"/patches-vyos/*.patch 2>/dev/null;
+# ASK's part is what makes up the kernel tree (the line's series and recipe,
+# the SDK copy, the device tree, the tool that lays the tree), not the whole
+# release: a release that changes only cdx or the daemon keeps the tree, and
+# the kernel build is incremental (cdx is built from the fresh export anyway).
+ask_kernel=$(git -C "$ASKGIT" ls-tree -r "$ask_commit" -- "patches/kernel/$ASK_LINE" sdk dts \
+    meta-ask/recipes-kernel/linux "pins/$ASK_LINE" tools/kernel_series.py | sha256sum | cut -d' ' -f1)
+stamp=$( { echo "$ask_kernel $ASK_LINE"; cat "$HERE"/patches/*.patch "$HERE"/patches-vyos/*.patch 2>/dev/null;
            for p in $VYOS_KERNEL_PATCHES; do cat "$VYOS_BUILD/scripts/package-build/linux-kernel/patches/kernel/$p"; done;
            cat "$ASKDIR/dts/mono-gateway-dk.dts"; } | sha256sum | cut -d' ' -f1)
 if [ "$(cat "$TREE/.git/mono-stamp" 2>/dev/null)" = "$stamp" ] && git -C "$TREE" rev-parse -q --verify mono >/dev/null; then
