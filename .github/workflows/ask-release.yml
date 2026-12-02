@@ -1,0 +1,220 @@
+# Turn a released ASK tag into a VyOS release, with one human approval.
+#
+#   ASK: git push tag mono-X.Y.Z
+#     -> ASK's notify-downstream.yml sends repository_dispatch "ask-release"
+#        (only from a tagged commit that has it; otherwise run this by hand:
+#        gh workflow run ask-release.yml -f tag=mono-X.Y.Z)
+#   bump     ci/ask-bump.sh --commit <tag> on main, pushed as the branch
+#            ask-release/<tag>; nothing reaches main before approval. A tag not
+#            released for our kernel line, or one the latest release is already
+#            on, ends here.
+#   build    release.yml on that branch, published as a PRE-release: the test
+#            channel. Test on a Gateway with
+#              add system image <the pre-release's ISO URL>
+#   notes    ci/release-notes.sh drafts the opening of the notes with Claude
+#            (on the self-hosted runner) above the pre-release's own notes.
+#            Edit the pre-release on GitHub before approving.
+#   release  environment "production" waits for a required reviewer. Then main
+#            fast-forwards to the bump and the tested pre-release, with its
+#            edited notes, becomes the Latest release: the image that ships is
+#            the image that was tested. If main moved since the bump, it stops;
+#            re-run this workflow for the tag to build and test on top of it.
+#
+# Only the notes job runs on the self-hosted runner (label mono-notes: Claude
+# Code logged in there; the runner's .env carries a PATH that finds claude, gh,
+# git and jq). The repository is public, so no workflow that reaches that runner
+# may have a pull_request trigger, and the Actions settings must require
+# approval for all outside collaborators. One-time setup outside the repository:
+#   - environment "production" with required reviewers
+#   - optional secret NTFY_URL: progress and failure messages go there
+#   - ASK's secret ASK_DISPATCH_TOKEN: a fine-grained token with Contents
+#     read/write on this repository and we-are-mono/openwrt
+
+name: ASK release -> image
+
+on:
+  repository_dispatch:
+    types: [ask-release]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Released ASK tag (e.g. mono-1.6.3)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ask-release
+  cancel-in-progress: false
+
+env:
+  ASK_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bump:
+    name: Bump ASK
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      release: ${{ steps.bump.outputs.release }}
+      branch: ${{ steps.bump.outputs.branch }}
+    steps:
+      - name: Validate input
+        run: |
+          [[ "$ASK_TAG" =~ ^mono-[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::not an ASK release tag: '$ASK_TAG'"; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Bump to ${{ env.ASK_TAG }}
+        id: bump
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          rc=0; ci/ask-bump.sh --commit "$ASK_TAG" || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::notice::$ASK_TAG is not released for this build's kernel line; nothing to do"
+            echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+            # main is on the tag already; release it unless the latest release is.
+            latest=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-pre-releases --exclude-drafts -L 1 \
+                       --json tagName -q '.[0].tagName')
+            if [ -n "$latest" ] && git fetch -q origin "+refs/tags/$latest:refs/tags/$latest" \
+               && git show "$latest:pins.sh" | grep -qx "ASK_REF=$ASK_TAG"; then
+              echo "::notice::release $latest is already on $ASK_TAG; nothing to do"
+              echo "release=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          fi
+          branch=ask-release/$ASK_TAG
+          git push -q --force origin "HEAD:refs/heads/$branch"
+          { echo '### Bump commit'; echo '```'; git log -1 --stat; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "release=true"; echo "branch=$branch"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the test pre-release
+    needs: bump
+    if: needs.bump.outputs.release == 'true'
+    permissions:
+      contents: write
+      packages: read
+    uses: ./.github/workflows/release.yml
+    with:
+      ref: ${{ needs.bump.outputs.branch }}
+      publish: true
+      prerelease: true
+
+  notes:
+    name: Draft release notes
+    needs: [bump, build]
+    runs-on: [self-hosted, mono-notes]
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      NTFY_URL: ${{ secrets.NTFY_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Draft
+        run: |
+          set -euo pipefail
+          ci/release-notes.sh "$RUNNER_TEMP/draft.md"
+          gh release view -R "$GITHUB_REPOSITORY" "$VERSION" --json body -q .body > "$RUNNER_TEMP/facts.md"
+          { cat "$RUNNER_TEMP/draft.md"; echo; echo '---'; echo; cat "$RUNNER_TEMP/facts.md"; } > "$RUNNER_TEMP/notes.md"
+          gh release edit -R "$GITHUB_REPOSITORY" "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" >/dev/null
+          url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$VERSION
+          { echo "### Test pre-release: $url"; echo 'Test it, edit its notes, then approve this run.'; echo
+            cat "$RUNNER_TEMP/notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+          run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          [ -z "${NTFY_URL:-}" ] || curl -fsS -m 15 -H "Title: VyOS $VERSION (ASK $ASK_TAG) is up for testing" \
+            -H "Tags: package" -H "Click: $run" \
+            -d "Pre-release and notes draft: $url. Approve the run to ship." "$NTFY_URL" >/dev/null || true
+
+  release:
+    name: Release (needs approval)
+    needs: [bump, build, notes]
+    runs-on: ubuntu-24.04
+    environment: production
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+      BRANCH: ${{ needs.bump.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fast-forward main to the tested commit
+        run: |
+          set -euo pipefail
+          git fetch -q origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          git merge-base --is-ancestor origin/main "origin/$BRANCH" || {
+            echo "::error::main moved since $VERSION was built; re-run this workflow for $ASK_TAG to build and test on top of it"
+            exit 1; }
+          [ "$(git rev-parse "origin/$BRANCH")" = "$(gh release view -R "$GITHUB_REPOSITORY" "$VERSION" --json targetCommitish -q .targetCommitish)" ] \
+            || { echo "::error::$BRANCH moved since $VERSION was built"; exit 1; }
+          git push -q origin "origin/$BRANCH:refs/heads/main"
+
+      - name: Promote ${{ env.VERSION }}
+        run: |
+          set -euo pipefail
+          gh release edit -R "$GITHUB_REPOSITORY" "$VERSION" --prerelease=false --latest --title "VyOS $VERSION" >/dev/null
+          echo "### Released $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        run: |
+          # Test builds this one supersedes (re-runs, rejected tags), and the
+          # bump branches.
+          gh release list -R "$GITHUB_REPOSITORY" --json tagName,name,isPrerelease -L 100 \
+              -q '.[] | select(.isPrerelease and (.name | contains("(testing, ASK "))) | .tagName' \
+            | while read -r t; do
+                [ "$t" = "$VERSION" ] || gh release delete -R "$GITHUB_REPOSITORY" "$t" --yes --cleanup-tag || true
+              done
+          git ls-remote --heads origin 'ask-release/*' | sed 's#.*refs/heads/##' \
+            | while read -r b; do git push -q origin --delete "$b" || true; done
+
+  notify:
+    name: Notify
+    needs: [bump, build, notes, release]
+    if: always()
+    runs-on: ubuntu-24.04
+    env:
+      NTFY_URL: ${{ secrets.NTFY_URL }}
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - run: |
+          [ -n "${NTFY_URL:-}" ] || exit 0
+          run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          case " $RESULTS " in
+            *" failure "*)
+              curl -fsS -m 15 -H "Priority: high" -H "Tags: rotating_light" -H "Click: $run" \
+                -H "Title: VyOS release for ASK $ASK_TAG FAILED" -d "$run" "$NTFY_URL" >/dev/null ;;
+          esac
+          if [ "${{ needs.release.result }}" = success ]; then
+            curl -fsS -m 15 -H "Tags: package" -H "Title: VyOS $VERSION shipped" \
+              -d "ASK $ASK_TAG" "$NTFY_URL" >/dev/null
+          fi

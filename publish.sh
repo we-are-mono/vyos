@@ -1,7 +1,10 @@
 #!/bin/bash
 # Publish the latest build as a GitHub release of this repository.
 #
-#   ./publish.sh
+#   ./publish.sh                 the newest release (Latest)
+#   ./publish.sh --prerelease    a test build: a pre-release, which neither
+#                                releases/latest nor `add system image latest`
+#                                picks up; the ask-release workflow promotes it
 #
 # Uploads the ISO, the eMMC image and their checksums, and an
 # image-version.json: the file VyOS's `system update-check url` reads to find
@@ -14,6 +17,8 @@ set -euo pipefail
 TOP=$(cd "$(dirname "$0")" && pwd)
 . "$TOP/pins.sh"
 IMAGES=$BUILD/images
+PRE=""
+[ "${1:-}" = --prerelease ] && PRE=1
 
 ISO=$(cat "$IMAGES/latest-iso" 2>/dev/null || true)
 EMMC=$(cat "$IMAGES/latest-emmc" 2>/dev/null || true)
@@ -28,7 +33,7 @@ COMMIT=$(git -C "$TOP" rev-parse HEAD)
 git -C "$TOP" merge-base --is-ancestor "$COMMIT" "origin/$(git -C "$TOP" rev-parse --abbrev-ref HEAD)" \
     || { echo "E: $COMMIT is not pushed"; exit 1; }
 
-REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+REPO=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 VJSON=$(mktemp)
 trap 'rm -f "$VJSON"' EXIT
 xorriso -osirrox on -indev "$ISO" -extract /version.json "$VJSON" >/dev/null 2>&1 \
@@ -75,10 +80,16 @@ VyOS $VERSION for the Mono Gateway DK.
 \`add system image https://github.com/$REPO/releases/download/$VERSION/$ISO_NAME\`.
 EOF
 
-echo "I: publishing $VERSION to $REPO"
-gh release create "$VERSION" --repo "$REPO" --target "$COMMIT" --latest \
-    --title "VyOS $VERSION" --notes-file "$STAGE/notes.md" \
+if [ -n "$PRE" ]; then
+    KIND=(--prerelease --latest=false); TITLE="VyOS $VERSION (testing, ASK $ASK_REF)"
+else
+    KIND=(--latest); TITLE="VyOS $VERSION"
+fi
+echo "I: publishing $VERSION to $REPO${PRE:+ as a pre-release}"
+gh release create "$VERSION" --repo "$REPO" --target "$COMMIT" "${KIND[@]}" \
+    --title "$TITLE" --notes-file "$STAGE/notes.md" \
     "$ISO" "$STAGE/$ISO_NAME.sha256" \
     "$EMMC.gz" "$STAGE/$EMMC_NAME.sha256" \
     "$STAGE/image-version.json"
 echo "I: https://github.com/$REPO/releases/tag/$VERSION"
+[ -z "${GITHUB_OUTPUT:-}" ] || echo "version=$VERSION" >> "$GITHUB_OUTPUT"

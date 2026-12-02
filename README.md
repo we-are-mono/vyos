@@ -285,10 +285,14 @@ U-Boot shows the installed images on the serial console for 3 seconds before
 it boots the default. If a new image does not come up, reset the Gateway and
 pick the previous one there.
 
-Releases are built and published by GitHub Actions (maintainers):
-`gh workflow run release.yml -f publish=true`, or the "Build (and release)"
-workflow in the Actions tab. `./publish.sh` publishes a local full build the
-same way.
+Releases are built and published by GitHub Actions (maintainers). An ASK
+release tag starts `.github/workflows/ask-release.yml`: it moves `pins.sh` to
+the tag on a branch, publishes a test build as a pre-release with drafted
+notes, and after approval makes that build the latest release
+(`gh workflow run ask-release.yml -f tag=mono-X.Y.Z` starts it by hand).
+Other releases: `gh workflow run release.yml -f publish=true`, or the "Build
+(and release)" workflow in the Actions tab. `./publish.sh` publishes a local
+full build the same way.
 
 ## Known gaps
 
