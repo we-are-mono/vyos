@@ -20,13 +20,13 @@ VYOS_BUILD_IMAGE_ARM64=ghcr.io/we-are-mono/vyos-build@sha256:d33038ae642f1634103
 # its RELEASED_LINES lists ASK_LINE.
 # ASK_REPO may be a URL or a local checkout.
 ASK_REPO=https://github.com/we-are-mono/ASK.git
-ASK_REF=mono-1.6.2
+ASK_REF=mono-1.7.2
 ASK_LINE=6.18
 
 # The kernel is the line's own: LINUX_VERSION in ASK's linux-ask_<line>.bb,
 # with the line's NXP SDK overlaid (built by ASK's tools/kernel_series.py).
 # prepare-tree.sh refuses a mismatch with the recipe.
-KERNEL_VERSION=6.18.64
+KERNEL_VERSION=6.18.66
 KERNEL_REVISION=1
 KERNEL_FLAVOR=vyos
 

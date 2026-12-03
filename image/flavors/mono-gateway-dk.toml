@@ -1,6 +1,6 @@
 # VyOS for the Mono Gateway DK (NXP LS1046A) with the NXP ASK fast path.
 #
-# The kernel is ASK's 6.18 line: 6.18.64 + NXP SDK DPAA + the ASK series, built by
+# The kernel is ASK's 6.18 line: 6.18.66 + NXP SDK DPAA + the ASK series, built by
 # ./build.sh kernel. Its .debs, the ASK packages and VyOS's kernel-tied
 # packages rebuilt for it are placed in vyos-build's packages/ by image/build-iso.sh,
 # where live-build pins them above the VyOS repository.
@@ -8,7 +8,7 @@
 architecture = "arm64"
 image_format = "iso"
 
-kernel_version = "6.18.64"
+kernel_version = "6.18.66"
 kernel_revision = "1"
 kernel_flavor = "vyos"
 
