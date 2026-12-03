@@ -296,11 +296,13 @@ full build the same way.
 
 ## Known gaps
 
-- **Do not run `install image` on the Gateway.** VyOS's installer wipes the
-  disk and creates a PC-style layout starting at 1 MiB, over the eMMC boot
-  firmware and the recovery system. The board then only boots from QSPI until
-  `firmware update` restores the eMMC firmware. Flash the image as above
-  instead.
+- **Install by flashing, as above, never with `install image`.** An installed
+  Gateway refuses it, as every installed VyOS does ("The system is already
+  installed"), and upgrades use `add system image`. Only a VyOS booted live
+  from the ISO would run it, and on the Gateway it would wipe the eMMC with a
+  PC-style layout starting at 1 MiB, over the boot firmware and the recovery
+  system; the board then boots only from QSPI until `firmware update`
+  restores the eMMC firmware. This README never boots the ISO live.
 - Wi-Fi is not built.
 - The VyOS packages whose kernel modules are rebuilt (nat-rtsp, jool,
   ipt-netflow, accel-ppp) come from VyOS's rolling repository, which carries
