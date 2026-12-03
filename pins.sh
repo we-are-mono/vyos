@@ -5,7 +5,7 @@
 
 # vyos-build: the upstream VyOS image builder, used unmodified at this commit.
 VYOS_BUILD_REPO=https://github.com/vyos/vyos-build.git
-VYOS_BUILD_REF=43fe89d93a53724ab681120f7917b04367e86a57
+VYOS_BUILD_REF=feb44999c0b3e13035114a50a31fe1bca1de03ab
 
 # The vyos-build container image the ISO is built in, by digest (the `rolling`
 # tag moves).
