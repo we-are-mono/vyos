@@ -56,7 +56,8 @@ sed -i "s/^ASK_REF=.*/ASK_REF=$TAG/" "$PINS"
 if [ "$OLD_K" != "$NEW_K" ]; then
     sed -i "s/^KERNEL_VERSION=.*/KERNEL_VERSION=$NEW_K/; s/^KERNEL_REVISION=.*/KERNEL_REVISION=1/" "$PINS"
     sed -i "s/(Linux $OLD_K,/(Linux $NEW_K,/" "$TOP/README.md"
-    sed -i "s/line: $OLD_K +/line: $NEW_K +/" "$TOP/image/flavors/mono-gateway-dk.toml"
+    sed -i "s/line: $OLD_K +/line: $NEW_K +/; s/^kernel_version = \"$OLD_K\"/kernel_version = \"$NEW_K\"/" \
+        "$TOP/image/flavors/mono-gateway-dk.toml"
     KLINE="It cuts the $ASK_LINE line against Linux $NEW_K, so the kernel moves from $OLD_K."
 else
     KLINE="The kernel stays at Linux $NEW_K."
