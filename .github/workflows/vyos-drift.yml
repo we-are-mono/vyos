@@ -1,0 +1,37 @@
+# Weekly: does the pinned vyos-build still match VyOS's rolling repository?
+# (ci/vyos-drift.sh). A drift fails the run and, with the NTFY_URL secret set,
+# says so there, with the vyos-build commit to move VYOS_BUILD_REF to; an ASK
+# release build would otherwise find it, an hour in. No continue-on-error: a
+# check that cannot run must fail too.
+name: VyOS drift
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check
+        run: |
+          set -o pipefail
+          ci/vyos-drift.sh 2>&1 | tee "$RUNNER_TEMP/drift.txt"
+
+      - name: Alert
+        if: failure()
+        env:
+          NTFY_URL: ${{ secrets.NTFY_URL }}
+        run: |
+          [ -n "${NTFY_URL:-}" ] || exit 0
+          run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          { grep '^E:' "$RUNNER_TEMP/drift.txt" 2>/dev/null || true; echo "$run"; } \
+            | curl -fsS -m 15 -H "Priority: high" -H "Tags: warning" -H "Click: $run" \
+                -H "Title: VyOS drift: the next release build will fail" --data-binary @- "$NTFY_URL" >/dev/null
