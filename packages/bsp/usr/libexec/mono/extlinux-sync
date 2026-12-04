@@ -15,8 +15,15 @@
 # Image U-Boot boots, unwrapped from the image's own vmlinuz, and the board's
 # device tree from the image's own root filesystem.
 #
+# U-Boot reads the ext4 partition without replaying its journal, so a write
+# that is only fsync'ed (in the journal, not yet in place) is invisible to it:
+# after a power cut it boots from the old extlinux.conf, or an image's files as
+# they were. Every run therefore ends with a journal checkpoint, which also
+# covers the files `add system image` wrote before it.
+#
 # <root> is the root of the data partition: VyOS's persistence mount by
 # default; the image assembler passes the partition it is building.
+import fcntl
 import os
 import shutil
 import subprocess
@@ -32,17 +39,24 @@ DTB = 'mono-gateway-dk.dtb'
 # The SoC's DUART; earlycon catches what happens before the 8250 driver binds.
 CONSOLE = 'console=ttyS0,115200 earlycon=uart8250,mmio,0x21c0500'
 TARGET = Path(ROOT, 'boot/extlinux/extlinux.conf')
+# _IOW('f', 43, __u32): write the journal's committed blocks in place.
+EXT4_IOC_CHECKPOINT = 0x4004662b
+
+
+def present(f: Path) -> bool:
+    """A file with content: a crash can leave an empty one behind a rename."""
+    return f.is_file() and f.stat().st_size > 0
 
 
 def complete(version: str) -> None:
     """Add the Image and device tree U-Boot needs to an image that lacks them."""
     d = Path(ROOT, 'boot', version)
-    if not (d / 'Image').is_file() and (d / 'vmlinuz').is_file():
+    if not present(d / 'Image') and (d / 'vmlinuz').is_file():
         rc = subprocess.run(['/usr/libexec/mono/unzboot', str(d / 'vmlinuz'), str(d / 'Image')])
         if rc.returncode == 0:
             print(f'extlinux-sync: {version}: unwrapped Image from vmlinuz')
     squashfs = d / f'{version}.squashfs'
-    if not (d / DTB).is_file() and squashfs.is_file():
+    if not present(d / DTB) and squashfs.is_file():
         with tempfile.TemporaryDirectory() as mnt:
             if subprocess.run(['mount', '-o', 'loop,ro', str(squashfs), mnt]).returncode != 0:
                 return
@@ -52,6 +66,8 @@ def complete(version: str) -> None:
                 if found:
                     tmp = d / f'{DTB}.tmp'
                     shutil.copyfile(found[0], tmp)
+                    with open(tmp, 'rb+') as f:
+                        os.fsync(f.fileno())
                     os.replace(tmp, d / DTB)
                     print(f'extlinux-sync: {version}: {DTB} from its root filesystem')
             finally:
@@ -60,12 +76,23 @@ def complete(version: str) -> None:
 
 def bootable(version: str) -> bool:
     d = Path(ROOT, 'boot', version)
-    missing = [f for f in ('Image', 'initrd.img', DTB) if not (d / f).is_file()]
+    missing = [f for f in ('Image', 'initrd.img', DTB) if not present(d / f)]
     if missing:
         print(f'extlinux-sync: skipping {version}: no {", ".join(missing)} '
               f'(an image built for another board?)', file=sys.stderr)
         return False
     return True
+
+
+def checkpoint() -> None:
+    """Put everything journaled on the data partition in place, for U-Boot."""
+    fd = os.open(ROOT, os.O_RDONLY)
+    try:
+        fcntl.ioctl(fd, EXT4_IOC_CHECKPOINT, bytes(4))
+    except OSError as e:
+        print(f'extlinux-sync: journal checkpoint failed: {e}', file=sys.stderr)
+    finally:
+        os.close(fd)
 
 
 def main() -> int:
@@ -104,6 +131,7 @@ def main() -> int:
     text = '\n'.join(lines)
 
     if TARGET.is_file() and TARGET.read_text() == text:
+        checkpoint()
         return 0
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     tmp = TARGET.with_suffix('.tmp')
@@ -117,6 +145,7 @@ def main() -> int:
         os.fsync(fd)
     finally:
         os.close(fd)
+    checkpoint()
     print(f'extlinux-sync: {len(versions)} image(s), default {default}')
     return 0
 
