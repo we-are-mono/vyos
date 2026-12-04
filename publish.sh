@@ -6,12 +6,17 @@
 #                                releases/latest nor `add system image latest`
 #                                picks up; the ask-release workflow promotes it
 #
-# Uploads the ISO, the eMMC image and their checksums, and an
-# image-version.json: the file VyOS's `system update-check url` reads to find
-# the newest image for `add system image latest`. The latest release's copy is
-# always at
+# Uploads the ISO with its minisign signature, the eMMC image and their
+# checksums, and an image-version.json: the file VyOS's `system update-check
+# url` reads to find the newest image for `add system image latest`. The latest
+# release's copy is always at
 #   https://github.com/<repo>/releases/latest/download/image-version.json
-# Needs the GitHub CLI (gh), logged in with write access to the repository.
+# `add system image` fetches <ISO URL>.minisig itself and checks it against the
+# keys in /usr/share/vyos/keys, where mono-gateway-bsp puts ours.
+#
+# Needs the GitHub CLI (gh), logged in with write access to the repository,
+# minisign, and the release signing key: MINISIGN_SECRET_KEY (its contents, as
+# in CI) or the file MINISIGN_KEY_FILE (default ~/.config/mono-vyos/minisign.key).
 set -euo pipefail
 
 TOP=$(cd "$(dirname "$0")" && pwd)
@@ -50,6 +55,24 @@ STAGE=$BUILD/publish/$VERSION
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 (cd "$(dirname "$ISO")" && sha256sum "$ISO_NAME") > "$STAGE/$ISO_NAME.sha256"
 cp "$EMMC.sha256" "$STAGE/"
+
+# Sign the ISO, and check the signature against the key the image carries, so
+# a release never ships a signature its own image would refuse.
+KEY=$STAGE/.minisign.key
+trap 'rm -f "$VJSON" "$KEY"' EXIT
+if [ -n "${MINISIGN_SECRET_KEY:-}" ]; then
+    (umask 077; printf '%s\n' "$MINISIGN_SECRET_KEY" > "$KEY")
+else
+    KEYFILE=${MINISIGN_KEY_FILE:-$HOME/.config/mono-vyos/minisign.key}
+    [ -f "$KEYFILE" ] || { echo "E: no signing key: set MINISIGN_SECRET_KEY or MINISIGN_KEY_FILE"; exit 1; }
+    (umask 077; cp "$KEYFILE" "$KEY")
+fi
+minisign -S -s "$KEY" -m "$ISO" -x "$STAGE/$ISO_NAME.minisig" \
+    -t "VyOS $VERSION for the Mono Gateway DK" </dev/null >/dev/null
+rm -f "$KEY"
+minisign -V -q -p "$TOP/packages/bsp/usr/share/vyos/keys/mono-gateway.minisign.pub" \
+    -m "$ISO" -x "$STAGE/$ISO_NAME.minisig" \
+    || { echo "E: the ISO's signature does not verify with the image's key"; exit 1; }
 python3 - "$STAGE/image-version.json" "$VERSION" "$ISO_NAME" \
     "https://github.com/$REPO/releases/download/$VERSION/$ISO_NAME" <<'PYEOF'
 import datetime, json, sys
@@ -88,7 +111,7 @@ fi
 echo "I: publishing $VERSION to $REPO${PRE:+ as a pre-release}"
 gh release create "$VERSION" --repo "$REPO" --target "$COMMIT" "${KIND[@]}" \
     --title "$TITLE" --notes-file "$STAGE/notes.md" \
-    "$ISO" "$STAGE/$ISO_NAME.sha256" \
+    "$ISO" "$STAGE/$ISO_NAME.minisig" "$STAGE/$ISO_NAME.sha256" \
     "$EMMC.gz" "$STAGE/$EMMC_NAME.sha256" \
     "$STAGE/image-version.json"
 echo "I: https://github.com/$REPO/releases/tag/$VERSION"

@@ -269,8 +269,11 @@ reboot
 ```
 
 `add system image` also takes the URL of a release's ISO, or a file. It asks
-a few questions; the defaults keep your configuration. It warns that the image
-has no signature (releases are not signed yet); answer yes to continue.
+a few questions; the defaults keep your configuration. It checks the ISO's
+signature (the `.minisig` next to it in the release) against the keys in
+`/usr/share/vyos/keys`, where the image puts Mono's. A Gateway on an image
+from before releases were signed lacks that key: it says the signature is not
+valid, once; answer yes to continue.
 
 The new image becomes the default; the previous one stays installed. To go
 back, or to clean up:

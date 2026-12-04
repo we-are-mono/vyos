@@ -117,6 +117,7 @@ jobs:
       ref: ${{ needs.bump.outputs.branch }}
       publish: true
       prerelease: true
+    secrets: inherit
 
   notes:
     name: Draft release notes
